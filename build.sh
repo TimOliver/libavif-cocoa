@@ -97,6 +97,33 @@ ensure_ninja() {
   export PATH="${TOOLS_DIR}/ninja:${PATH}"
 }
 
+# normalize_archive <static library>
+# ar records the owner, group and mode of every member, and libtool -D only resets
+# them for loose object files, not for members it copies out of another archive.
+# Reset them here so the binary is the same whoever builds it, and wherever.
+normalize_archive() {
+  python3 - "$1" <<'EOF'
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as file:
+    data = bytearray(file.read())
+if data[:8] != b"!<arch>\n":
+    sys.exit(f"{path} is not an ar archive")
+offset = 8
+while offset < len(data):
+    header = data[offset:offset + 60]
+    if len(header) != 60 or header[58:60] != b"`\n":
+        sys.exit(f"{path}: bad member header at byte {offset}")
+    # Fixed-width fields: name 16, date 12, owner 6, group 6, mode 8, size 10.
+    data[offset + 28:offset + 48] = b"0     0     100644  "
+    size = int(header[48:58])
+    offset += 60 + size + (size & 1)
+with open(path, "wb") as file:
+    file.write(data)
+EOF
+}
+
 # build_slice <platform> <sdk> <target os> <arch>
 # Builds dav1d, then libavif against it, for one architecture, and merges the two
 # static libraries into one archive at build-<platform>/<triple>/avif.a.
@@ -152,6 +179,7 @@ EOF
 
   # One archive per slice. The public libavif and dav1d APIs are exported as built.
   xcrun libtool -static -D -o "${slice_dir}/${NAME}.a" "${prefix}/lib/libavif.a" "${prefix}/lib/libdav1d.a"
+  normalize_archive "${slice_dir}/${NAME}.a"
   xcrun nm -gUj "${slice_dir}/${NAME}.a" > "${slice_dir}/symbols.txt"
   local symbol
   for symbol in ${REQUIRED_SYMBOLS}; do
