@@ -32,6 +32,9 @@ jobs:
       - name: Build all platforms
         run: sh build.sh all
 
+      - name: Smoke-test the XCFramework
+        run: sh build.sh test
+
       - name: Update Package.swift
         run: |
           # Update version
@@ -52,9 +55,17 @@ jobs:
           git pull --rebase
           git push
 
+      - name: Read the pinned dav1d version
+        id: dav1d
+        run: echo "version=$(sh build.sh dav1d-version)" >> "$GITHUB_OUTPUT"
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version }}
           name: v${{ inputs.version }}
+          body: |
+            libavif ${{ inputs.version }}, decoder only, with dav1d ${{ steps.dav1d.outputs.version }} as its AV1 codec.
+
+            Static XCFramework for iOS, iOS Simulator, Mac Catalyst and macOS.
           files: output/*.zip

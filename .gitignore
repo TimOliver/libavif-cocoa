@@ -1,7 +1,8 @@
 /build-*
 /output
 *.xcframework.zip
-/.build
-/.swiftpm
+.build/
+.swiftpm/
+/SmokeTest/avif-static.xcframework
 /.claude
 .DS_Store

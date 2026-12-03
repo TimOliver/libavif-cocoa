@@ -6,13 +6,15 @@
 #   sh build.sh ios          # one platform: ios, macos or maccatalyst
 #   sh build.sh xcframework  # assemble build-combined/avif-static.xcframework from built platforms
 #   sh build.sh package      # zip the combined xcframework and print its checksum
+#   sh build.sh test         # smoke-test the combined xcframework with the SmokeTest package
 #   sh build.sh version      # print the pinned libavif version (used by CI)
+#   sh build.sh dav1d-version   # print the pinned dav1d version (used by CI)
 #
 # Requires Xcode, cmake and curl. dav1d has no build system other than Meson, so a
-# pinned Meson release is downloaded and run with the python3 that ships with
-# Xcode's command line tools; nothing is installed on the machine. Ninja is built
-# from a pinned release unless the installed one already matches. x86_64 slices
-# use dav1d's C kernels, so NASM is not needed either.
+# pinned Meson release is downloaded and run with the first python3 on PATH (the
+# one in Xcode's command line tools is enough); nothing is installed on the
+# machine. Ninja is built from a pinned release unless the installed one already
+# matches. x86_64 slices use dav1d's C kernels, so NASM is not needed either.
 
 set -e
 set -o pipefail
@@ -367,8 +369,50 @@ package() {
   echo "${ZIP_NAME}: $(swift package compute-checksum "${OUTPUT_DIR}/${ZIP_NAME}")"
 }
 
+# Consumes the combined xcframework the way an app would, through the SwiftPM
+# package in SmokeTest/. macOS runs the tests, including a real decode. The other
+# platforms compile and link the test bundle for every architecture, which needs
+# no booted simulator.
+smoke_test() {
+  local package="${BASE_PATH}/SmokeTest"
+  local copy="${package}/${NAME}-static.xcframework"
+  [ -d "${XCFRAMEWORK}/macos-arm64_x86_64" ] || fail "${XCFRAMEWORK#${BASE_PATH}/} has no macOS slice; run 'sh build.sh all' first"
+  # SwiftPM only accepts a binary target inside the package, so test a copy.
+  rm -rf "${copy}"
+  cp -R "${XCFRAMEWORK}" "${copy}"
+
+  echo "Testing on macOS"
+  (cd "${package}" && LIBAVIF_VERSION="${LIBAVIF_VERSION}" DAV1D_VERSION="${DAV1D_VERSION}" swift test)
+  (cd "${package}" && swift build --build-tests --arch x86_64)
+
+  # dav1d is an explicit submodule: `import avif` alone must not expose its types.
+  local probe="${package}/.build/dav1d-leak.swift"
+  printf 'import avif\nlet size = MemoryLayout<Dav1dPicture>.size\n' > "${probe}"
+  if xcrun swiftc -typecheck -F "${copy}/macos-arm64_x86_64" "${probe}" 2> "${probe}.log"; then
+    fail "'import avif' exposes Dav1dPicture; dav1d must stay in the explicit avif.dav1d submodule"
+  fi
+  grep -q "cannot find type 'Dav1dPicture'" "${probe}.log" || { cat "${probe}.log" >&2; fail "the submodule check failed for an unexpected reason"; }
+
+  local slice destination
+  for slice in "ios-arm64|generic/platform=iOS" \
+               "ios-arm64_x86_64-simulator|generic/platform=iOS Simulator" \
+               "ios-arm64_x86_64-maccatalyst|generic/platform=macOS,variant=Mac Catalyst"; do
+    destination="${slice#*|}"
+    slice="${slice%%|*}"
+    if [ ! -d "${copy}/${slice}" ]; then
+      echo "Skipping ${slice}: not built"
+      continue
+    fi
+    echo "Linking for ${slice}"
+    (cd "${package}" && xcodebuild build-for-testing -quiet -scheme SmokeTest-Package \
+      -destination "${destination}" -derivedDataPath .build/xcode \
+      ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO)
+  done
+  echo "Smoke test passed"
+}
+
 usage() {
-  sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 case "${1:-}" in
@@ -393,8 +437,14 @@ case "${1:-}" in
   package)
     package
     ;;
+  test)
+    smoke_test
+    ;;
   version)
     echo "${LIBAVIF_VERSION}"
+    ;;
+  dav1d-version)
+    echo "${DAV1D_VERSION}"
     ;;
   *)
     usage
