@@ -1,0 +1,60 @@
+name: Build XCFrameworks
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'libavif version number (e.g. 1.4.2). Must match the version pinned in build.sh.'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cmake
+        run: brew install cmake
+
+      - name: Check the requested version matches the pinned sources
+        run: |
+          PINNED=$(sh build.sh version)
+          if [ "$PINNED" != "${{ inputs.version }}" ]; then
+            echo "build.sh is pinned to libavif $PINNED but ${{ inputs.version }} was requested." >&2
+            echo "Update LIBAVIF_VERSION and LIBAVIF_SHA256 in build.sh first." >&2
+            exit 1
+          fi
+
+      - name: Build all platforms
+        run: sh build.sh all
+
+      - name: Update Package.swift
+        run: |
+          # Update version
+          sed -i '' "s/let version = \".*\"/let version = \"${{ inputs.version }}\"/" Package.swift
+
+          # Replace the checksum for the combined static xcframework zip
+          ZIP="output/libavif-v${{ inputs.version }}-xcframework-avif-static.zip"
+          CHECKSUM=$(swift package compute-checksum "$ZIP")
+          echo "avif-static: $CHECKSUM"
+          sed -i '' "/xcframework-avif-static\.zip/{n;s/checksum: \".*\"/checksum: \"$CHECKSUM\"/;}" Package.swift
+
+      - name: Commit Package.swift
+        run: |
+          git config user.name "Tim Oliver"
+          git config user.email "TimOliver@users.noreply.github.com"
+          git add Package.swift
+          git diff --cached --quiet && echo "No changes to commit" || git commit -m "Update Package.swift for ${{ inputs.version }}"
+          git pull --rebase
+          git push
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: v${{ inputs.version }}
+          files: output/*.zip
