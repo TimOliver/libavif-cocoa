@@ -18,7 +18,7 @@ let package = Package(
         .binaryTarget(
             name: "avif",
             url: "\(baseURL)/libavif-v\(version)-xcframework-avif-static.zip",
-            checksum: "0000000000000000000000000000000000000000000000000000000000000000"
+            checksum: "9a6f5c0ef84b4ad49fe14e5df2e025713133ad2e3da7b02a828f6cf26bc00889"
         ),
     ]
 )
