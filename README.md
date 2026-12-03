@@ -18,6 +18,8 @@ The `avif` product is a **static** XCFramework containing libavif configured as 
 - arm64 slices keep dav1d's NEON kernels.
 - x86_64 slices use dav1d's portable C kernels.
 
+Only the C API (`avif.h`) is shipped. libavif's C++ convenience header, `avif_cxx.h`, is left out so the framework stays a plain C module.
+
 An app links only the slice for its own platform and architecture. The arm64 iOS archive is about 1.3 MB before the app's linker runs.
 
 | Component | Version |
@@ -79,7 +81,7 @@ Because the headers and the binary come from the same build, the struct layouts 
 - Xcode (with command-line tools)
 - CMake (`brew install cmake`)
 
-Nothing else needs installing. dav1d only builds with Meson, so the script downloads a pinned Meson release and runs it with the `python3` that Xcode's command-line tools provide. Ninja is built from a pinned release unless the installed one already matches. NASM is not required because the x86_64 slices use dav1d's C kernels.
+Nothing else needs installing. dav1d only builds with Meson, so the script downloads a pinned Meson release and runs it with the first `python3` on your `PATH`; the one Xcode's command-line tools provide is enough. Ninja is built from a pinned release unless the installed one already matches. NASM is not required because the x86_64 slices use dav1d's C kernels.
 
 ### Build Commands
 
@@ -97,13 +99,18 @@ sh build.sh xcframework
 
 # Zip the combined xcframework and print its SPM checksum
 sh build.sh package
+
+# Smoke-test the combined xcframework
+sh build.sh test
 ```
+
+`sh build.sh test` copies the combined XCFramework into the `SmokeTest/` Swift package and consumes it the way an app would. On macOS it runs the tests, which decode a 10-bit AVIF through libavif and dav1d, check both version strings against the pins, and confirm that `import avif` alone does not expose dav1d's types. For iOS, iOS Simulator and Mac Catalyst it compiles and links the test bundle for every architecture, which needs no booted simulator.
 
 The script verifies the SHA-256 digest of each source tarball (libavif, dav1d, Meson and Ninja) before unpacking it. Downloads are cached in `build-downloads/`, so a second run works offline.
 
 ### Reproducibility
 
-Two builds with Xcode 27.1 (27A9275) and CMake 4.2.3 produced byte-identical XCFrameworks in separate build directories. The script sets `ZERO_AR_DATE=1`, passes `-ffile-prefix-map`, and sorts the XCFramework manifest to make that possible. A toolchain update may change the binaries.
+Two builds with Xcode 26.3 (17C519) and CMake 4.1.1 produced byte-identical XCFrameworks in separate build directories owned by different groups. The script sets `ZERO_AR_DATE=1`, passes `-ffile-prefix-map`, resets the owner, group and mode recorded for each archive member, and sorts the XCFramework manifest to make that possible. A different toolchain may produce different binaries, so a local build is not expected to match a release byte for byte unless it uses the Xcode the release was built with.
 
 ### Custom Version
 
@@ -122,7 +129,7 @@ The XCFramework carries the upstream redistribution notices as `LICENSE.libavif`
 
 ## CI / Releases
 
-Releases are built via a GitHub Actions workflow (`.github/workflows/build.yml`), triggered manually with a libavif version number input. The workflow checks that the input matches the version pinned in `build.sh`, builds all platforms, updates the checksum in `Package.swift`, commits, and uploads the zip as a release asset.
+Releases are built via a GitHub Actions workflow (`.github/workflows/build.yml`), triggered manually with a libavif version number input. The workflow checks that the input matches the version pinned in `build.sh`, builds all platforms, runs `sh build.sh test`, updates the checksum in `Package.swift`, commits, and uploads the zip as a release asset. The release notes name the dav1d version the build was pinned to.
 
 ## License
 
