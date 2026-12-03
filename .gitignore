@@ -1,0 +1,7 @@
+/build-*
+/output
+*.xcframework.zip
+/.build
+/.swiftpm
+/.claude
+.DS_Store
